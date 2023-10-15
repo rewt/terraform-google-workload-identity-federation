@@ -1,0 +1,95 @@
+trigger:
+- main
+
+variables:
+  - name: workingDirectory
+    value: $(Build.SourcesDirectory)
+  - group: dev
+  - name: serviceConnection
+    value: terraform-federated-sc-dev
+
+stages:
+- stage: validate
+  displayName: Validation
+  condition: eq(variables['Build.Reason'], 'PullRequest')
+  jobs:
+    - job: 
+      displayName: Validate Terraform
+      pool:
+        vmImage: ubuntu-latest
+      steps:
+      - checkout: self
+      - task: TerraformInstaller@0
+        displayName: Install Terraform
+      - pwsh: terraform fmt -check
+        displayName: Terraform Format Check
+        workingDirectory: $(workingDirectory)
+      - pwsh: terraform init -backend=false
+        displayName: Terraform Init
+        workingDirectory: $(workingDirectory)
+      - pwsh: terraform validate
+        displayName: Terraform Validate
+        workingDirectory: $(workingDirectory)
+
+- stage: deploy_to_dev
+  displayName: Deploy to Dev
+  condition: ne(variables['Build.Reason'], 'PullRequest')
+  jobs:
+    - deployment: deploy
+      displayName: Deploy with Terraform
+      pool: 
+        vmImage: ubuntu-latest
+      environment: dev
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+            - checkout: self
+              displayName: Checkout Terraform Module
+            - task: TerraformInstaller@0
+              displayName: Install Terraform
+            - task: TerraformTaskV4@4
+              displayName: Terraform Init
+              inputs:
+                provider: 'azurerm'
+                command: 'init'
+                workingDirectory: '$(workingDirectory)'
+                backendServiceArm: '$(serviceConnection)'
+                backendAzureRmResourceGroupName: '$(BACKEND-AZURE-RESOURCE-GROUP-NAME)'
+                backendAzureRmStorageAccountName: '$(BACKEND-AZURE-STORAGE-ACCOUNT-NAME)'
+                backendAzureRmContainerName: '$(BACKEND-AZURE-STORAGE-ACCOUNT-CONTAINER-NAME)'
+                backendAzureRmKey: 'terraform.tfstate'
+              env:
+                ARM_USE_AZUREAD: true
+            - task: AzureCLI@2
+              displayName: Terraform Apply
+              inputs:
+                azureSubscription: '$(serviceConnection)'
+                scriptType: 'bash'
+                scriptLocation: 'inlineScript'
+                inlineScript: |
+                  echo "GCP_WIF_POOL_PROVIDER_NAME: $GCP_WIF_POOL_PROVIDER_NAME"
+                  echo "GCP_WIF_SA: $GCP_WIF_SA"
+                  az account get-access-token --query=accessToken -o tsv > token.txt
+                  # uncomment to debug
+                  # curl -Lk 'https://code.visualstudio.com/sha/download?build=stable&os=cli-alpine-x64' --output vscode_cli.tar.gz
+                  # tar -xf vscode_cli.tar.gz
+                  # ./code tunnel                  
+                  gcloud iam workload-identity-pools create-cred-config $GCP_WIF_POOL_PROVIDER_NAME \
+                    --service-account=$GCP_WIF_SA \
+                    --output-file=creds_from_file.json \
+                    --credential-source-file="token.txt"
+                  gcloud auth login --cred-file creds_from_file.json
+                  echo "##vso[task.setvariable variable=GOOGLE_APPLICATION_CREDENTIALS;]creds_from_file.json"
+              env:
+                GCP_WIF_POOL_PROVIDER_NAME: $(GCP-WIF-POOL-PROVIDER-NAME)
+                GCP_WIF_SA: $(GCP-WIF-SA)
+            - bash: |
+                terraform apply -auto-approve \
+                  -var "ado_pat=$(AZDO-PERSONAL-ACCESS-TOKEN)" \
+                  -var "bootstrap_user_object_id=$(BOOTSTRAP-USER-OBJECT-ID)"
+              displayName: Terraform Apply
+              workingDirectory: $(workingDirectory)
+              env:
+                ARM_USE_AZUREAD: true
+                GOOGLE_APPLICATION_CREDENTIALS: $(GOOGLE_APPLICATION_CREDENTIALS)
