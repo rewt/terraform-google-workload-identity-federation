@@ -36,7 +36,7 @@ module "azure_example" {
     allowed_audiences = ["https://management.core.windows.net/"]
   }
 }
-
+```
 ## To Do
 - update to include dynamic assignment of pool provider details based on select providers
 - create logic to determine when to use principal:// vs. principalSet://
