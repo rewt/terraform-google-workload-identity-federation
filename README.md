@@ -24,6 +24,7 @@ module "azure_example" {
   project_id                    = "your_project_id"
   prefix                        = "your_prefix"
   workload_identity_pool_name   = "your_wif_pool_name"
+  # this is the application id of the service principal looking to authenticate to GCP
   subject_id                    = "your_subject_id"
   wif_sa_roles                  = ["roles/viewer", "roles/editor"]
   
